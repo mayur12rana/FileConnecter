@@ -207,8 +207,8 @@ function render() {
   const signedIn = !!account;
   els.who.textContent = signedIn ? `Signed in as ${account.username}` : "Not signed in";
   els.ssoBtn.hidden = signedIn;
-  els.ssoBtn.disabled = !msalApp;
-  els.authBtn.disabled = !msalApp;
+  els.ssoBtn.disabled = !msalApp || signingIn;
+  els.authBtn.disabled = !msalApp || signingIn;
   els.authBtn.textContent = signedIn ? "Sign out" : "Use another account";
   els.input.disabled = !signedIn;
   els.input.placeholder = signedIn ? "Type a value" : "Sign in to start entering values";
@@ -324,49 +324,82 @@ function useAccount(acct) {
  *    fall back to a pop-up without the account picker, so an existing session or your
  *    company's identity provider can still complete sign-in with as few clicks as possible.
  */
-async function signInWithSso({ interactive }) {
+// Silent SSO only — used on page load, never on click (waiting for it on click
+// makes the browser block the pop-up that follows).
+async function silentSso() {
   try {
     const result = await msalApp.ssoSilent(ssoRequest());
     useAccount(result.account);
     return true;
   } catch (err) {
-    if (!interactive) return false;
-    const result = await msalApp.loginPopup(ssoRequest());
-    useAccount(result.account);
-    return true;
+    console.info("Silent SSO not available:", err.errorCode || err.message);
+    return false;
   }
 }
 
-els.ssoBtn.addEventListener("click", async () => {
-  els.ssoBtn.disabled = true;
-  setStatus("Signing in with your Microsoft account…");
+// Turn MSAL / Microsoft Entra errors into an actionable message.
+function describeAuthError(err) {
+  const code = err.errorCode || "";
+  const text = `${code} ${err.errorMessage || err.message || ""}`;
+  if (/popup_window_error|empty_window_error/.test(code))
+    return "The browser blocked the Microsoft sign-in pop-up. Allow pop-ups for this site, then click the button again.";
+  if (/user_cancelled/.test(code))
+    return "The sign-in window was closed before sign-in finished.";
+  if (/interaction_in_progress/.test(code))
+    return "A sign-in window is already open. Finish or close it, then try again.";
+  if (/monitor_window_timeout|timed_out/.test(code))
+    return "Sign-in timed out. Check that the redirect URI in Azure matches this page’s address exactly.";
+  if (/AADSTS50011/.test(text))
+    return `Redirect URI mismatch. In Azure, add ${CONFIG.redirectUri} as a Single-page application redirect URI.`;
+  if (/AADSTS9002326/.test(text))
+    return "The redirect URI is registered as “Web”. Move it to the “Single-page application” platform in Azure.";
+  if (/AADSTS700016|AADSTS90002/.test(text))
+    return "The client ID or tenant isn’t recognized. Check clientId and authority in CONFIG.";
+  if (/AADSTS50020|AADSTS500200/.test(text))
+    return "This account isn’t allowed by the app registration’s supported account types or tenant.";
+  if (/AADSTS65001|AADSTS90094|consent/i.test(text))
+    return "Permission consent is required. Ask an admin to grant consent for this app in Azure.";
+  if (/AADSTS53003/.test(text))
+    return "Blocked by your organization’s Conditional Access policy. Contact your IT admin.";
+  return `Sign-in failed: ${code || "unknown error"}. ${err.errorMessage || err.message || ""}`.trim();
+}
+
+let signingIn = false;
+
+async function interactiveSignIn(request) {
+  if (signingIn) return;
+  signingIn = true;
+  setStatus("Complete sign-in in the Microsoft window…");
+  render();
   try {
-    await signInWithSso({ interactive: true });
+    // loginPopup is called immediately in the click handler so the browser allows the pop-up.
+    // Without prompt: "select_account", an existing Microsoft session is reused (SSO).
+    const result = await msalApp.loginPopup(request);
+    useAccount(result.account);
     setStatus("");
   } catch (err) {
-    console.error(err);
-    setStatus("SSO sign-in didn’t complete. Allow pop-ups for this page and try again.", "error");
+    console.error("Sign-in error:", err);
+    setStatus(describeAuthError(err), "error");
   } finally {
-    els.ssoBtn.disabled = false;
+    signingIn = false;
     render();
   }
-});
+}
+
+els.ssoBtn.addEventListener("click", () => interactiveSignIn(ssoRequest()));
 
 els.authBtn.addEventListener("click", async () => {
-  try {
-    if (account) {
-      await msalApp.logoutPopup({ account });
-      account = null;
-      setStatus("");
-    } else {
-      const result = await msalApp.loginPopup({ scopes: CONFIG.scopes, prompt: "select_account" });
-      useAccount(result.account);
-      setStatus("");
-    }
-  } catch (err) {
-    console.error(err);
-    setStatus("Sign-in didn’t complete. Allow pop-ups for this page and try again.", "error");
+  if (!account) {
+    interactiveSignIn({ scopes: CONFIG.scopes, prompt: "select_account" });
+    return;
   }
+  try {
+    await msalApp.logoutPopup({ account });
+  } catch (err) {
+    console.error("Sign-out error:", err);
+  }
+  account = null;
+  setStatus("");
   render();
 });
 
@@ -412,7 +445,7 @@ els.save.addEventListener("click", save);
   }
   if (!account && CONFIG.autoSso) {
     setStatus("Checking for an existing Microsoft sign-in…");
-    const ok = await signInWithSso({ interactive: false }).catch(() => false);
+    const ok = await silentSso();
     setStatus(ok ? "Signed in automatically with SSO." : "", ok ? "ok" : "");
   }
   render();
