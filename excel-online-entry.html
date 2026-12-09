@@ -415,6 +415,14 @@ els.save.addEventListener("click", save);
     return;
   }
 
+  // The client ID must be the real Application (client) ID: a GUID like 1a2b3c4d-....
+  const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!GUID.test(CONFIG.clientId.trim())) {
+    setStatus("Sign-in isn’t set up yet: replace clientId in CONFIG with your app’s " +
+              "Application (client) ID from Azure → App registrations → Overview.", "error");
+    return;
+  }
+
   setStatus("Loading Microsoft sign-in…");
   if (!(await loadMsal())) {
     setStatus("Couldn’t load Microsoft sign-in (MSAL). Check your network or content blocker, " +
@@ -425,7 +433,7 @@ els.save.addEventListener("click", save);
 
   try {
     msalApp = new msal.PublicClientApplication({
-      auth: { clientId: CONFIG.clientId, authority: CONFIG.authority, redirectUri: CONFIG.redirectUri },
+      auth: { clientId: CONFIG.clientId.trim(), authority: CONFIG.authority, redirectUri: CONFIG.redirectUri },
       cache: { cacheLocation: "sessionStorage", storeAuthStateInCookie: false }
     });
     if (typeof msalApp.initialize === "function") await msalApp.initialize(); // required in MSAL v3+
@@ -438,11 +446,6 @@ els.save.addEventListener("click", save);
     return;
   }
   account = msalApp.getActiveAccount() || msalApp.getAllAccounts()[0] || null;
-  if (CONFIG.clientId.startsWith("YOUR-")) {
-    setStatus("Set your Application (client) ID in CONFIG before signing in.", "error");
-    render();
-    return;
-  }
   if (!account && CONFIG.autoSso) {
     setStatus("Checking for an existing Microsoft sign-in…");
     const ok = await silentSso();
