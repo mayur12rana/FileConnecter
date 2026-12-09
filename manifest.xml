@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Before uploading: replace every https://USERNAME.github.io/REPO with your GitHub Pages address,
+  Before uploading: replace every https://mayur12rana.github.io/FileConnecter with your GitHub Pages address,
   e.g. https://mayur-rana.github.io/excel-quick-entry
 -->
 <OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
@@ -14,9 +14,9 @@
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="Quick Entry"/>
   <Description DefaultValue="Type a value and add it as a new row in an Excel table."/>
-  <IconUrl DefaultValue="https://USERNAME.github.io/REPO/assets/icon-32.png"/>
-  <HighResolutionIconUrl DefaultValue="https://USERNAME.github.io/REPO/assets/icon-80.png"/>
-  <SupportUrl DefaultValue="https://USERNAME.github.io/REPO/"/>
+  <IconUrl DefaultValue="https://mayur12rana.github.io/FileConnecter/assets/icon-32.png"/>
+  <HighResolutionIconUrl DefaultValue="https://mayur12rana.github.io/FileConnecter/assets/icon-80.png"/>
+  <SupportUrl DefaultValue="https://mayur12rana.github.io/FileConnecter/"/>
   <AppDomains>
     <AppDomain>https://USERNAME.github.io</AppDomain>
   </AppDomains>
@@ -29,7 +29,7 @@
     </Sets>
   </Requirements>
   <DefaultSettings>
-    <SourceLocation DefaultValue="https://USERNAME.github.io/REPO/taskpane.html"/>
+    <SourceLocation DefaultValue="https://mayur12rana.github.io/FileConnecter/taskpane.html"/>
   </DefaultSettings>
   <Permissions>ReadWriteDocument</Permissions>
 
@@ -75,12 +75,12 @@
     </Hosts>
     <Resources>
       <bt:Images>
-        <bt:Image id="Icon.16" DefaultValue="https://USERNAME.github.io/REPO/assets/icon-16.png"/>
-        <bt:Image id="Icon.32" DefaultValue="https://USERNAME.github.io/REPO/assets/icon-32.png"/>
-        <bt:Image id="Icon.80" DefaultValue="https://USERNAME.github.io/REPO/assets/icon-80.png"/>
+        <bt:Image id="Icon.16" DefaultValue="https://mayur12rana.github.io/FileConnecter/assets/icon-16.png"/>
+        <bt:Image id="Icon.32" DefaultValue="https://mayur12rana.github.io/FileConnecter/assets/icon-32.png"/>
+        <bt:Image id="Icon.80" DefaultValue="https://mayur12rana.github.io/FileConnecter/assets/icon-80.png"/>
       </bt:Images>
       <bt:Urls>
-        <bt:Url id="Taskpane.Url" DefaultValue="https://USERNAME.github.io/REPO/taskpane.html"/>
+        <bt:Url id="Taskpane.Url" DefaultValue="https://mayur12rana.github.io/FileConnecter/taskpane.html"/>
       </bt:Urls>
       <bt:ShortStrings>
         <bt:String id="GetStarted.Title" DefaultValue="Quick Entry is ready"/>
