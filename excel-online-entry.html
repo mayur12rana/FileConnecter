@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Save to Excel Online</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+
+<!-- Microsoft Authentication Library (MSAL) is loaded by the script at the bottom, with fallbacks -->
+
+<style>
+  :root {
+    --paper: #FAFBF8;
+    --ink: #1F2A24;
+    --muted: #5E6B63;
+    --grid: #D5DDD7;
+    --header: #EEF2EF;
+    --ledger: #1E6B47;
+    --ledger-ink: #FFFFFF;
+    --error: #A3352B;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #141916;
+      --ink: #E6ECE8;
+      --muted: #9AA8A0;
+      --grid: #2E3832;
+      --header: #1C2320;
+      --ledger: #4DBA86;
+      --ledger-ink: #0E1411;
+      --error: #F08A7E;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font: 16px/1.5 "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    min-height: 100vh;
+    display: grid;
+    place-items: start center;
+    padding: clamp(2rem, 8vh, 6rem) 1.25rem 3rem;
+  }
+  main { width: 100%; max-width: 34rem; }
+  h1 { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 .25rem; }
+  .lede { color: var(--muted); margin: 0 0 2rem; }
+
+  .account {
+    display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+    padding-bottom: 1rem; margin-bottom: 1.5rem; border-bottom: 1px solid var(--grid);
+  }
+  #who { color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+  .account { flex-wrap: wrap; }
+  .auth-buttons { display: flex; gap: .5rem; flex-wrap: wrap; }
+  .auth-buttons button[hidden] { display: none; }
+
+  button {
+    font: inherit; font-weight: 500; cursor: pointer;
+    border-radius: 4px; padding: .55rem 1rem;
+    border: 1px solid var(--ledger); background: transparent; color: var(--ledger);
+  }
+  button.primary { background: var(--ledger); color: var(--ledger-ink); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--ledger); outline-offset: 2px; }
+
+  /* The entry field is drawn as a single spreadsheet cell */
+  .sheet { border: 1px solid var(--grid); border-radius: 4px; overflow: hidden; }
+  .sheet-head, .sheet-row { display: grid; grid-template-columns: 2.75rem 1fr; }
+  .sheet-head { background: var(--header); color: var(--muted); font-size: .8rem; }
+  .sheet-head span, .rownum {
+    padding: .3rem .5rem; border-right: 1px solid var(--grid); text-align: center;
+  }
+  .sheet-head span:last-child { border-right: 0; text-align: left; }
+  .rownum { background: var(--header); color: var(--muted); font-size: .8rem; border-top: 1px solid var(--grid); }
+  .cell { position: relative; border-top: 1px solid var(--grid); }
+  .cell input {
+    width: 100%; border: 0; background: transparent; color: var(--ink);
+    font: inherit; font-size: 1.25rem; padding: .85rem .9rem;
+  }
+  .cell input:focus { outline: 2px solid var(--ledger); outline-offset: -2px; }
+  .cell::after { /* fill handle */
+    content: ""; position: absolute; right: -3px; bottom: -3px; width: 7px; height: 7px;
+    background: var(--ledger); border: 1px solid var(--paper);
+  }
+  .history .cell { padding: .55rem .9rem; font-size: .95rem; overflow-wrap: anywhere; }
+  .history .cell::after { display: none; }
+  .history small { color: var(--muted); display: block; font-size: .8rem; }
+
+  .actions { display: flex; gap: .75rem; align-items: center; margin-top: 1rem; flex-wrap: wrap; }
+  #status { font-size: .9rem; color: var(--muted); min-height: 1.4em; }
+  #status.error { color: var(--error); }
+  #status.ok { color: var(--ledger); }
+  .history-title { font-size: .9rem; color: var(--muted); margin: 2rem 0 .5rem; font-weight: 500; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Add a value to the workbook</h1>
+  <p class="lede">Each value you save becomes a new row in your Excel Online table.</p>
+
+  <div class="account">
+    <span id="who">Not signed in</span>
+    <div class="auth-buttons">
+      <button id="ssoBtn" class="primary" type="button">Sign in with Microsoft SSO</button>
+      <button id="authBtn" type="button">Use another account</button>
+    </div>
+  </div>
+
+  <div class="sheet" role="group" aria-labelledby="colLabel">
+    <div class="sheet-head"><span></span><span id="colLabel">Value</span></div>
+    <div class="sheet-row">
+      <div class="rownum">+</div>
+      <div class="cell">
+        <input id="valueInput" type="text" maxlength="32000" autocomplete="off"
+               placeholder="Sign in to start entering values" aria-labelledby="colLabel" disabled>
+      </div>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button id="saveBtn" class="primary" type="button" disabled>Save to Excel</button>
+    <span id="status" role="status" aria-live="polite"></span>
+  </div>
+
+  <p class="history-title" id="historyTitle" hidden>Saved this session</p>
+  <div class="sheet history" id="history" hidden></div>
+</main>
+
+<script>
+/* ===================== CONFIGURATION — edit these ===================== */
+const CONFIG = {
+  // From Azure portal → App registrations → your app → Overview
+  clientId: "YOUR-APPLICATION-CLIENT-ID",
+  // "common" = work/school + personal accounts; or use your tenant ID / "organizations"
+  authority: "https://login.microsoftonline.com/common",
+  // Must exactly match a "Single-page application" redirect URI on the app registration
+  redirectUri: window.location.origin + window.location.pathname,
+
+  // Workbook location in the signed-in user's OneDrive (path from the drive root)
+  workbookPath: "/Documents/WebEntries.xlsx",
+  // Name of the Excel table (Table Design → Table Name) that receives rows
+  tableName: "Entries",
+
+  // Delegated Microsoft Graph permissions requested at sign-in
+  scopes: ["User.Read", "Files.ReadWrite"],
+
+  /* ---- Single sign-on ---- */
+  // Try to sign in silently on page load using the user's existing Microsoft session
+  autoSso: true,
+  // Optional: your organization's domain (e.g. "contoso.com"). Skips the "which account type?"
+  // step and sends users straight to your company login (Entra ID, ADFS, Okta, Ping, etc.)
+  domainHint: "",
+  // Optional: a known user email, helps SSO pick the right session when several are signed in
+  loginHint: ""
+};
+/* ===================================================================== */
+
+const GRAPH = "https://graph.microsoft.com/v1.0";
+const $ = id => document.getElementById(id);
+const els = {
+  who: $("who"), ssoBtn: $("ssoBtn"), authBtn: $("authBtn"), input: $("valueInput"), save: $("saveBtn"),
+  status: $("status"), history: $("history"), historyTitle: $("historyTitle")
+};
+
+// Tried in order until one defines window.msal. For the most reliable setup, download
+// msal-browser.min.js and put it next to this HTML file (the last entry).
+const MSAL_SOURCES = [
+  "https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js",
+  "https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js",
+  "./msal-browser.min.js"
+];
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = () => (window.msal ? resolve() : reject(new Error("msal missing after load")));
+    s.onerror = () => reject(new Error("failed to load " + src));
+    document.head.appendChild(s);
+  });
+}
+
+async function loadMsal() {
+  if (window.msal) return true;
+  for (const src of MSAL_SOURCES) {
+    try { await loadScript(src); return true; }
+    catch (err) { console.warn(err.message); }
+  }
+  return false;
+}
+
+let msalApp = null;
+let account = null;
+let rowCount = 0;
+
+function setStatus(msg, kind = "") {
+  els.status.textContent = msg;
+  els.status.className = kind;
+}
+
+function render() {
+  const signedIn = !!account;
+  els.who.textContent = signedIn ? `Signed in as ${account.username}` : "Not signed in";
+  els.ssoBtn.hidden = signedIn;
+  els.ssoBtn.disabled = !msalApp;
+  els.authBtn.disabled = !msalApp;
+  els.authBtn.textContent = signedIn ? "Sign out" : "Use another account";
+  els.input.disabled = !signedIn;
+  els.input.placeholder = signedIn ? "Type a value" : "Sign in to start entering values";
+  els.save.disabled = !signedIn || !els.input.value.trim();
+}
+
+async function getToken() {
+  const request = { scopes: CONFIG.scopes, account };
+  try {
+    return (await msalApp.acquireTokenSilent(request)).accessToken;
+  } catch (err) {
+    if (err instanceof msal.InteractionRequiredAuthError) {
+      return (await msalApp.acquireTokenPopup(request)).accessToken;
+    }
+    throw err;
+  }
+}
+
+// Excel treats text starting with = + - @ as a formula. Prefix with ' so it is stored as plain text.
+function asLiteral(text) {
+  return /^[=+\-@]/.test(text) ? "'" + text : text;
+}
+
+function encodePath(path) {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
+
+async function appendRow(value) {
+  const token = await getToken();
+  const url = `${GRAPH}/me/drive/root:${encodePath(CONFIG.workbookPath)}:/workbook/tables/` +
+              `${encodeURIComponent(CONFIG.tableName)}/rows`;
+
+  // One inner array per row; its length must equal the table's column count (3 here)
+  const body = { values: [[ asLiteral(value), new Date().toISOString(), account.username ]] };
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+
+  if (!res.ok) {
+    let detail = "";
+    try { detail = (await res.json()).error?.message || ""; } catch {}
+    const hints = {
+      401: "Your session has expired. Sign in again.",
+      403: "The app lacks permission to edit this file. Check the Graph permissions and consent.",
+      404: `Couldn’t find the workbook at ${CONFIG.workbookPath} or the table “${CONFIG.tableName}”.`,
+      409: "The workbook is busy. Try again in a moment.",
+      429: "Too many requests. Wait a few seconds and try again."
+    };
+    throw new Error(hints[res.status] || `Excel returned ${res.status}. ${detail}`);
+  }
+  return res.json();
+}
+
+function addHistoryRow(value) {
+  rowCount += 1;
+  const row = document.createElement("div");
+  row.className = "sheet-row";
+  const num = document.createElement("div");
+  num.className = "rownum";
+  num.textContent = rowCount;
+  const cell = document.createElement("div");
+  cell.className = "cell";
+  cell.textContent = value;
+  const time = document.createElement("small");
+  time.textContent = new Date().toLocaleTimeString();
+  cell.appendChild(time);
+  row.append(num, cell);
+  els.history.prepend(row);
+  els.history.hidden = false;
+  els.historyTitle.hidden = false;
+}
+
+async function save() {
+  const value = els.input.value.trim();
+  if (!value || !account) return;
+  els.save.disabled = true;
+  els.input.disabled = true;
+  setStatus("Saving…");
+  try {
+    await appendRow(value);
+    addHistoryRow(value);
+    els.input.value = "";
+    setStatus("Saved to Excel.", "ok");
+  } catch (err) {
+    console.error(err);
+    setStatus(err.message || "Couldn’t save. Check the console for details.", "error");
+  } finally {
+    render();
+    els.input.focus();
+  }
+}
+
+function ssoRequest() {
+  const req = { scopes: CONFIG.scopes };
+  if (CONFIG.loginHint) req.loginHint = CONFIG.loginHint;
+  if (CONFIG.domainHint) req.domainHint = CONFIG.domainHint;
+  return req;
+}
+
+function useAccount(acct) {
+  account = acct;
+  msalApp.setActiveAccount(acct);
+}
+
+/*
+ * Single sign-on:
+ * 1. ssoSilent reuses the Microsoft session already in this browser (from Outlook, Teams,
+ *    Office.com, or Windows/device sign-in) through a hidden iframe — no prompt at all.
+ * 2. If that isn't possible (no session, several accounts, third-party cookies blocked),
+ *    fall back to a pop-up without the account picker, so an existing session or your
+ *    company's identity provider can still complete sign-in with as few clicks as possible.
+ */
+async function signInWithSso({ interactive }) {
+  try {
+    const result = await msalApp.ssoSilent(ssoRequest());
+    useAccount(result.account);
+    return true;
+  } catch (err) {
+    if (!interactive) return false;
+    const result = await msalApp.loginPopup(ssoRequest());
+    useAccount(result.account);
+    return true;
+  }
+}
+
+els.ssoBtn.addEventListener("click", async () => {
+  els.ssoBtn.disabled = true;
+  setStatus("Signing in with your Microsoft account…");
+  try {
+    await signInWithSso({ interactive: true });
+    setStatus("");
+  } catch (err) {
+    console.error(err);
+    setStatus("SSO sign-in didn’t complete. Allow pop-ups for this page and try again.", "error");
+  } finally {
+    els.ssoBtn.disabled = false;
+    render();
+  }
+});
+
+els.authBtn.addEventListener("click", async () => {
+  try {
+    if (account) {
+      await msalApp.logoutPopup({ account });
+      account = null;
+      setStatus("");
+    } else {
+      const result = await msalApp.loginPopup({ scopes: CONFIG.scopes, prompt: "select_account" });
+      useAccount(result.account);
+      setStatus("");
+    }
+  } catch (err) {
+    console.error(err);
+    setStatus("Sign-in didn’t complete. Allow pop-ups for this page and try again.", "error");
+  }
+  render();
+});
+
+els.input.addEventListener("input", render);
+els.input.addEventListener("keydown", e => { if (e.key === "Enter") save(); });
+els.save.addEventListener("click", save);
+
+(async () => {
+  render();
+
+  if (!/^https?:$/.test(location.protocol)) {
+    setStatus("Open this page from a web server (e.g. http://localhost:8080), not by double-clicking the file.", "error");
+    return;
+  }
+
+  setStatus("Loading Microsoft sign-in…");
+  if (!(await loadMsal())) {
+    setStatus("Couldn’t load Microsoft sign-in (MSAL). Check your network or content blocker, " +
+              "or save msal-browser.min.js next to this page.", "error");
+    return;
+  }
+  setStatus("");
+
+  try {
+    msalApp = new msal.PublicClientApplication({
+      auth: { clientId: CONFIG.clientId, authority: CONFIG.authority, redirectUri: CONFIG.redirectUri },
+      cache: { cacheLocation: "sessionStorage", storeAuthStateInCookie: false }
+    });
+    if (typeof msalApp.initialize === "function") await msalApp.initialize(); // required in MSAL v3+
+    await msalApp.handleRedirectPromise();
+  } catch (err) {
+    console.error(err);
+    msalApp = null;
+    setStatus("Microsoft sign-in couldn’t start: " + err.message, "error");
+    render();
+    return;
+  }
+  account = msalApp.getActiveAccount() || msalApp.getAllAccounts()[0] || null;
+  if (CONFIG.clientId.startsWith("YOUR-")) {
+    setStatus("Set your Application (client) ID in CONFIG before signing in.", "error");
+    render();
+    return;
+  }
+  if (!account && CONFIG.autoSso) {
+    setStatus("Checking for an existing Microsoft sign-in…");
+    const ok = await signInWithSso({ interactive: false }).catch(() => false);
+    setStatus(ok ? "Signed in automatically with SSO." : "", ok ? "ok" : "");
+  }
+  render();
+})();
+</script>
+</body>
+</html>
