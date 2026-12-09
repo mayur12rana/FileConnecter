@@ -136,25 +136,34 @@
 const CONFIG = {
   // From Azure portal → App registrations → your app → Overview
   clientId: "YOUR-APPLICATION-CLIENT-ID",
-  // "common" = work/school + personal accounts; or use your tenant ID / "organizations"
-  authority: "https://login.microsoftonline.com/common",
+  // Your organization's tenant: its Directory (tenant) ID or verified domain.
+  // Required for single-tenant app registrations (common/organizations will fail).
+  authority: "https://login.microsoftonline.com/casepoint.in",
   // Must exactly match a "Single-page application" redirect URI on the app registration
   redirectUri: window.location.origin + window.location.pathname,
 
-  // Workbook location in the signed-in user's OneDrive (path from the drive root)
-  workbookPath: "/Documents/WebEntries.xlsx",
-  // Name of the Excel table (Table Design → Table Name) that receives rows
+  // The workbook: paste its SharePoint / OneDrive link (the address-bar URL or a share link).
+  // Every user who signs in needs edit access to this file.
+  workbookUrl: "https://casepointind-my.sharepoint.com/:x:/r/personal/mayur_rana_casepoint_in/_layouts/15/Doc.aspx?sourcedoc=%7BC252ADD9-251A-4735-9403-5266C9E3E0D8%7D&file=Book%209.xlsx&action=editNew&mobileredirect=true&wdPreviousSession=46586170-0020-4a6e-bd6f-1f09160839ce&wdPreviousSessionSrc=AppHomeWeb&share=cQrZrVLCGiU1R5QDUmbJ4-DYEgUD0gOSh2LZh3LJNVMq7JHsBg",
+  // Optional: if the link can't be resolved, paste the drive and item IDs printed in the
+  // browser console after a successful save (or found in Graph Explorer) to skip the lookup.
+  driveId: "",
+  itemId: "",
+
+  // Name of the Excel table that receives rows. If the workbook has no table with this
+  // name and its first sheet is empty, the page creates one (Value | Saved At | Saved By).
   tableName: "Entries",
 
-  // Delegated Microsoft Graph permissions requested at sign-in
-  scopes: ["User.Read", "Files.ReadWrite"],
+  // Delegated Microsoft Graph permissions requested at sign-in.
+  // Files.ReadWrite.All is needed to edit a workbook in someone else's OneDrive or a SharePoint site.
+  scopes: ["User.Read", "Files.ReadWrite.All"],
 
   /* ---- Single sign-on ---- */
   // Try to sign in silently on page load using the user's existing Microsoft session
   autoSso: true,
   // Optional: your organization's domain (e.g. "contoso.com"). Skips the "which account type?"
   // step and sends users straight to your company login (Entra ID, ADFS, Okta, Ping, etc.)
-  domainHint: "",
+  domainHint: "casepoint.in",
   // Optional: a known user email, helps SSO pick the right session when several are signed in
   loginHint: ""
 };
@@ -232,37 +241,146 @@ function asLiteral(text) {
   return /^[=+\-@]/.test(text) ? "'" + text : text;
 }
 
-function encodePath(path) {
-  return path.split("/").map(encodeURIComponent).join("/");
+/* ---------------- Microsoft Graph helpers ---------------- */
+
+async function graphFetch(path, { method = "GET", body } = {}) {
+  const token = await getToken();
+  const res = await fetch(GRAPH + path, {
+    method,
+    headers: {
+      "Authorization": `Bearer ${token}`,
+      ...(body ? { "Content-Type": "application/json" } : {})
+    },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = new Error(data?.error?.message || `Microsoft Graph returned ${res.status}`);
+    err.status = res.status;
+    err.code = data?.error?.code;
+    throw err;
+  }
+  return data;
+}
+
+// Pull the site, file name and file ID out of a SharePoint / OneDrive link
+function parseWorkbookUrl(raw) {
+  const u = new URL(raw);
+  const q = u.searchParams;
+  const sitePath = (decodeURIComponent(u.pathname).match(/\/(personal|sites|teams)\/[^/]+/) || [""])[0];
+  return {
+    host: u.hostname,
+    sitePath,
+    fileName: q.get("file") || decodeURIComponent(u.pathname.split("/").pop() || ""),
+    uniqueId: (q.get("sourcedoc") || "").replace(/[{}]/g, "").toLowerCase()
+  };
+}
+
+// Graph's encoding for a sharing URL: "u!" + base64url(url)
+function encodeSharingUrl(url) {
+  const b64 = btoa(unescape(encodeURIComponent(url)));
+  return "u!" + b64.replace(/=+$/, "").replace(/\//g, "_").replace(/\+/g, "-");
+}
+
+let workbookBase = null;   // "/drives/{driveId}/items/{itemId}/workbook"
+let tableColumns = 0;
+
+function useItem(driveId, itemId) {
+  workbookBase = `/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}/workbook`;
+  console.info("Workbook resolved. To skip the lookup next time, set in CONFIG:",
+               { driveId, itemId });
+  return workbookBase;
+}
+
+// Find the workbook's drive and item IDs from the link in CONFIG
+async function resolveWorkbook() {
+  if (workbookBase) return workbookBase;
+  if (CONFIG.driveId && CONFIG.itemId) return useItem(CONFIG.driveId, CONFIG.itemId);
+
+  const info = parseWorkbookUrl(CONFIG.workbookUrl);
+  const tried = [];
+
+  // 1. Treat the link as a sharing link
+  try {
+    const item = await graphFetch(`/shares/${encodeSharingUrl(CONFIG.workbookUrl)}/driveItem?$select=id,name,parentReference`);
+    return useItem(item.parentReference.driveId, item.id);
+  } catch (err) { tried.push(`share link: ${err.message}`); }
+
+  // 2. Look the file up in the owner's OneDrive / SharePoint library
+  try {
+    const site = await graphFetch(`/sites/${info.host}:${info.sitePath}?$select=id`);
+    const q = encodeURIComponent(info.fileName.replace(/'/g, "''"));
+    const found = await graphFetch(`/sites/${site.id}/drive/root/search(q='${q}')?$select=id,name,parentReference,sharepointIds`);
+    const items = found.value || [];
+    const item = items.find(i => i.sharepointIds?.listItemUniqueId?.toLowerCase() === info.uniqueId)
+              || items.find(i => i.name === info.fileName);
+    if (item) return useItem(item.parentReference.driveId, item.id);
+    tried.push("library search: file not found");
+  } catch (err) { tried.push(`library search: ${err.message}`); }
+
+  console.warn("Workbook lookup attempts:", tried);
+  const e = new Error(`Couldn’t open “${info.fileName}”. Check that your account has edit access to it ` +
+                      `(ask the owner to share it with you), then try again.`);
+  e.status = 404;
+  throw e;
+}
+
+const HEADERS = ["Value", "Saved At", "Saved By"];
+
+// Make sure the target table exists; create it on an empty first sheet if it doesn't
+async function ensureTable(base) {
+  if (tableColumns) return;
+  const table = `${base}/tables/${encodeURIComponent(CONFIG.tableName)}`;
+  try {
+    const cols = await graphFetch(`${table}/columns?$select=name`);
+    tableColumns = cols.value.length;
+    return;
+  } catch (err) {
+    if (err.status !== 404) throw err;
+  }
+
+  const sheets = await graphFetch(`${base}/worksheets?$select=id,name`);
+  const sheet = sheets.value[0];
+  const ws = `${base}/worksheets/${encodeURIComponent(sheet.id)}`;
+  const used = await graphFetch(`${ws}/usedRange(valuesOnly=true)?$select=values`).catch(() => ({ values: [] }));
+  const isEmpty = (used.values || []).flat().every(v => v === "" || v === null);
+  if (!isEmpty) {
+    throw new Error(`The workbook has no table named “${CONFIG.tableName}”, and sheet “${sheet.name}” already has data. ` +
+                    `In Excel, select your columns → Insert → Table, then name it ${CONFIG.tableName} under Table Design.`);
+  }
+
+  setStatus("Setting up the workbook…");
+  await graphFetch(`${ws}/range(address='A1:C1')`, { method: "PATCH", body: { values: [HEADERS] } });
+  const created = await graphFetch(`${ws}/tables/add`, { method: "POST", body: { address: "A1:C1", hasHeaders: true } });
+  await graphFetch(`${base}/tables/${encodeURIComponent(created.id)}`, { method: "PATCH", body: { name: CONFIG.tableName } });
+  tableColumns = HEADERS.length;
+}
+
+function friendlyGraphError(err) {
+  const hints = {
+    401: "Your session has expired. Sign in again.",
+    403: "Your account can’t edit this workbook. Ask the owner for edit access, and check that the app has the Files.ReadWrite.All permission with consent.",
+    409: "The workbook is busy. Try again in a moment.",
+    423: "The workbook is locked. Close any dialog open in Excel and try again.",
+    429: "Too many requests. Wait a few seconds and try again."
+  };
+  return hints[err.status] || err.message;
 }
 
 async function appendRow(value) {
-  const token = await getToken();
-  const url = `${GRAPH}/me/drive/root:${encodePath(CONFIG.workbookPath)}:/workbook/tables/` +
-              `${encodeURIComponent(CONFIG.tableName)}/rows`;
-
-  // One inner array per row; its length must equal the table's column count (3 here)
-  const body = { values: [[ asLiteral(value), new Date().toISOString(), account.username ]] };
-
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body)
-  });
-
-  if (!res.ok) {
-    let detail = "";
-    try { detail = (await res.json()).error?.message || ""; } catch {}
-    const hints = {
-      401: "Your session has expired. Sign in again.",
-      403: "The app lacks permission to edit this file. Check the Graph permissions and consent.",
-      404: `Couldn’t find the workbook at ${CONFIG.workbookPath} or the table “${CONFIG.tableName}”.`,
-      409: "The workbook is busy. Try again in a moment.",
-      429: "Too many requests. Wait a few seconds and try again."
-    };
-    throw new Error(hints[res.status] || `Excel returned ${res.status}. ${detail}`);
+  try {
+    const base = await resolveWorkbook();
+    await ensureTable(base);
+    // Fill the first three columns; pad or trim to match the table's actual width
+    const row = [asLiteral(value), new Date().toISOString(), account.username];
+    const values = [Array.from({ length: tableColumns }, (_, i) => row[i] ?? "")];
+    return await graphFetch(`${base}/tables/${encodeURIComponent(CONFIG.tableName)}/rows`,
+                            { method: "POST", body: { values } });
+  } catch (err) {
+    console.error("Excel save error:", err);
+    throw new Error(friendlyGraphError(err));
   }
-  return res.json();
 }
 
 function addHistoryRow(value) {
