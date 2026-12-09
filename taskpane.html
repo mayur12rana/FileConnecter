@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick Entry</title>
+
+<!-- Office.js: lets this page talk to the workbook that's open in Excel -->
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+
+<style>
+  :root {
+    --paper: #FAFBF8;
+    --ink: #1F2A24;
+    --muted: #5E6B63;
+    --grid: #D5DDD7;
+    --header: #EEF2EF;
+    --ledger: #1E6B47;
+    --ledger-ink: #FFFFFF;
+    --error: #A3352B;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #141916; --ink: #E6ECE8; --muted: #9AA8A0; --grid: #2E3832;
+      --header: #1C2320; --ledger: #4DBA86; --ledger-ink: #0E1411; --error: #F08A7E;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--paper); color: var(--ink);
+    font: 15px/1.5 "Instrument Sans", "Segoe UI", system-ui, sans-serif;
+    padding: 1.25rem 1rem 2rem;
+  }
+  h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 .25rem; }
+  .lede { color: var(--muted); margin: 0 0 1.25rem; font-size: .9rem; overflow-wrap: anywhere; }
+
+  .sheet { border: 1px solid var(--grid); border-radius: 4px; overflow: hidden; }
+  .sheet-head, .sheet-row { display: grid; grid-template-columns: 2.25rem 1fr; }
+  .sheet-head { background: var(--header); color: var(--muted); font-size: .78rem; }
+  .sheet-head span, .rownum { padding: .25rem .4rem; border-right: 1px solid var(--grid); text-align: center; }
+  .sheet-head span:last-child { border-right: 0; text-align: left; }
+  .rownum { background: var(--header); color: var(--muted); font-size: .78rem; border-top: 1px solid var(--grid); }
+  .cell { position: relative; border-top: 1px solid var(--grid); }
+  .cell input {
+    width: 100%; border: 0; background: transparent; color: var(--ink);
+    font: inherit; font-size: 1.1rem; padding: .7rem .75rem;
+  }
+  .cell input:focus { outline: 2px solid var(--ledger); outline-offset: -2px; }
+  .cell::after {
+    content: ""; position: absolute; right: -3px; bottom: -3px; width: 7px; height: 7px;
+    background: var(--ledger); border: 1px solid var(--paper);
+  }
+  .history .cell { padding: .45rem .75rem; font-size: .9rem; overflow-wrap: anywhere; }
+  .history .cell::after { display: none; }
+  .history small { color: var(--muted); display: block; font-size: .78rem; }
+
+  button {
+    font: inherit; font-weight: 500; cursor: pointer; border-radius: 4px;
+    padding: .55rem 1rem; border: 1px solid var(--ledger);
+    background: var(--ledger); color: var(--ledger-ink); width: 100%; margin-top: .75rem;
+  }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button:focus-visible { outline: 2px solid var(--ledger); outline-offset: 2px; }
+  #status { font-size: .88rem; color: var(--muted); min-height: 1.4em; margin-top: .6rem; }
+  #status.error { color: var(--error); }
+  #status.ok { color: var(--ledger); }
+  .history-title { font-size: .85rem; color: var(--muted); margin: 1.5rem 0 .4rem; font-weight: 500; }
+</style>
+</head>
+<body>
+  <h1>Add a value</h1>
+  <p class="lede" id="where">Each value you save becomes a new row in this workbook.</p>
+
+  <div class="sheet" role="group" aria-labelledby="colLabel">
+    <div class="sheet-head"><span></span><span id="colLabel">Value</span></div>
+    <div class="sheet-row">
+      <div class="rownum">+</div>
+      <div class="cell">
+        <input id="valueInput" type="text" maxlength="32000" autocomplete="off"
+               placeholder="Loading Excel…" aria-labelledby="colLabel" disabled>
+      </div>
+    </div>
+  </div>
+
+  <button id="saveBtn" type="button" disabled>Save to Excel</button>
+  <div id="status" role="status" aria-live="polite"></div>
+
+  <p class="history-title" id="historyTitle" hidden>Saved this session</p>
+  <div class="sheet history" id="history" hidden></div>
+
+<script>
+/* ===================== CONFIGURATION ===================== */
+const CONFIG = {
+  tableName: "Entries",            // Excel table that receives the rows
+  sheetName: "Entries",            // sheet used if the table has to be created
+  headers: ["Value", "Saved At"]   // columns of a newly created table
+};
+/* ========================================================= */
+
+const $ = id => document.getElementById(id);
+const els = {
+  input: $("valueInput"), save: $("saveBtn"), status: $("status"),
+  where: $("where"), history: $("history"), historyTitle: $("historyTitle")
+};
+let ready = false;
+let busy = false;
+let rowCount = 0;
+
+function setStatus(msg, kind = "") {
+  els.status.textContent = msg;
+  els.status.className = kind;
+}
+
+function render() {
+  els.input.disabled = !ready || busy;
+  els.save.disabled = !ready || busy || !els.input.value.trim();
+}
+
+// Excel treats text starting with = + - @ as a formula. Prefix with ' to keep it as plain text.
+function asLiteral(text) {
+  return /^[=+\-@]/.test(text) ? "'" + text : text;
+}
+
+function timestamp() {
+  const d = new Date(), p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+// Find the table, or create it on its own sheet so no existing data is touched
+async function getOrCreateTable(ctx) {
+  let table = ctx.workbook.tables.getItemOrNullObject(CONFIG.tableName);
+  await ctx.sync();
+  if (!table.isNullObject) return table;
+
+  let sheet = ctx.workbook.worksheets.getItemOrNullObject(CONFIG.sheetName);
+  await ctx.sync();
+  if (sheet.isNullObject) {
+    sheet = ctx.workbook.worksheets.add(CONFIG.sheetName);
+  } else {
+    const used = sheet.getUsedRangeOrNullObject(true);
+    await ctx.sync();
+    if (!used.isNullObject) {
+      throw new Error(`Sheet “${CONFIG.sheetName}” already has data but no table named “${CONFIG.tableName}”. ` +
+                      `Select its columns → Insert → Table, and name it ${CONFIG.tableName} under Table Design.`);
+    }
+  }
+
+  const lastCol = String.fromCharCode(64 + CONFIG.headers.length);
+  const headerRange = sheet.getRange(`A1:${lastCol}1`);
+  headerRange.values = [CONFIG.headers];
+  table = sheet.tables.add(`A1:${lastCol}1`, true);
+  table.name = CONFIG.tableName;
+  await ctx.sync();
+  setStatus(`Created table “${CONFIG.tableName}” on sheet “${CONFIG.sheetName}”.`);
+  return table;
+}
+
+async function save() {
+  const value = els.input.value.trim();
+  if (!value || !ready || busy) return;
+  busy = true; render();
+  setStatus("Saving…");
+  try {
+    await Excel.run(async ctx => {
+      const table = await getOrCreateTable(ctx);
+      table.columns.load("count");
+      await ctx.sync();
+      const row = [asLiteral(value), timestamp()];
+      const values = [Array.from({ length: table.columns.count }, (_, i) => row[i] ?? "")];
+      table.rows.add(null, values);
+      await ctx.sync();
+    });
+    addHistoryRow(value);
+    els.input.value = "";
+    setStatus("Saved to Excel.", "ok");
+  } catch (err) {
+    console.error(err);
+    const msg = err.code === "InvalidOperation" || err.code === "EditModeCannotAcquireLock"
+      ? "Excel is busy (a cell may be in edit mode). Press Enter or Esc in the sheet, then try again."
+      : err.message || "Couldn’t save the value.";
+    setStatus(msg, "error");
+  } finally {
+    busy = false; render(); els.input.focus();
+  }
+}
+
+function addHistoryRow(value) {
+  rowCount += 1;
+  const row = document.createElement("div");
+  row.className = "sheet-row";
+  const num = document.createElement("div");
+  num.className = "rownum";
+  num.textContent = rowCount;
+  const cell = document.createElement("div");
+  cell.className = "cell";
+  cell.textContent = value;
+  const time = document.createElement("small");
+  time.textContent = new Date().toLocaleTimeString();
+  cell.appendChild(time);
+  row.append(num, cell);
+  els.history.prepend(row);
+  els.history.hidden = false;
+  els.historyTitle.hidden = false;
+}
+
+els.input.addEventListener("input", render);
+els.input.addEventListener("keydown", e => { if (e.key === "Enter") save(); });
+els.save.addEventListener("click", save);
+
+// If Office.js never loads, the page was opened outside Excel
+const notInExcel = setTimeout(() => {
+  if (!ready) setStatus("Open this panel from Excel (Home → Quick Entry). It can’t save when opened directly in a browser.", "error");
+}, 5000);
+
+Office.onReady(info => {
+  clearTimeout(notInExcel);
+  if (info.host !== Office.HostType.Excel) {
+    setStatus("Open this panel from Excel (Home → Quick Entry).", "error");
+    return;
+  }
+  if (!Office.context.requirements.isSetSupported("ExcelApi", "1.4")) {
+    setStatus("This version of Excel is too old for this add-in. Use Excel for the web or Microsoft 365.", "error");
+    return;
+  }
+  const url = Office.context.document.url || "";
+  const name = decodeURIComponent(url.split("/").pop() || "").split("?")[0];
+  if (name) els.where.textContent = `Each value you save becomes a new row in ${name}.`;
+  ready = true;
+  els.input.placeholder = "Type a value";
+  render();
+  els.input.focus();
+});
+</script>
+</body>
+</html>
